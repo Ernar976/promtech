@@ -1,0 +1,213 @@
+﻿# Собирает сайт из data\: добавляет наценку, чистит описания и меняет контакты поставщика на ваши.
+#   site\data.js            — категории и товары с ценами PromTech
+#   site\products\<id>.json — фото, описание, характеристики
+param(
+    [double]$Markup = 15,      # наценка в процентах
+    [int]$RoundTo = 10,        # округление цены вверх до N тенге (1 = без округления)
+    [bool]$AllInStock = $true  # все товары показываются «В наличии», даже если у поставщика нет
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$dataDir = Join-Path $root 'data'
+$site = Join-Path $root 'site'
+$outDir = Join-Path $site 'products'
+New-Item -ItemType Directory -Force $outDir | Out-Null
+Add-Type -AssemblyName System.Web.Extensions
+$ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+$ser.MaxJsonLength = [int]::MaxValue
+$utf8 = New-Object Text.UTF8Encoding $false
+
+# Контакты магазина берём из site\config.js
+$cfg = [IO.File]::ReadAllText((Join-Path $site 'config.js'), [Text.Encoding]::UTF8)
+$myName = [regex]::Match($cfg, 'name:\s*"([^"]*)"').Groups[1].Value
+$myPhone = [regex]::Match($cfg, 'phones:\s*\[\s*"([^"]*)"').Groups[1].Value
+$myEmail = [regex]::Match($cfg, 'email:\s*"([^"]*)"').Groups[1].Value
+$myAddr = [regex]::Match($cfg, 'address:\s*"([^"]*)"').Groups[1].Value
+$myCity = [regex]::Match($cfg, 'city:\s*"([^"]*)"').Groups[1].Value
+$siteUrl = [regex]::Match($cfg, 'siteUrl:\s*"([^"]*)"').Groups[1].Value.TrimEnd('/')
+if (-not $siteUrl) { $siteUrl = 'https://promtech.kz' }
+
+# ---------- отдельные страницы товаров и категорий для Google и Яндекса ----------
+$tr = @{ 'а'='a';'б'='b';'в'='v';'г'='g';'д'='d';'е'='e';'ё'='e';'ж'='zh';'з'='z';'и'='i';'й'='y';'к'='k';'л'='l';'м'='m';'н'='n';'о'='o';'п'='p';'р'='r';'с'='s';'т'='t';'у'='u';'ф'='f';'х'='h';'ц'='ts';'ч'='ch';'ш'='sh';'щ'='sch';'ъ'='';'ы'='y';'ь'='';'э'='e';'ю'='yu';'я'='ya';'ә'='a';'ғ'='g';'қ'='k';'ң'='n';'ө'='o';'ұ'='u';'ү'='u';'һ'='h';'і'='i' }
+function Get-Slug([string]$s) {
+    $sb = New-Object Text.StringBuilder
+    foreach ($ch in $s.ToLower().ToCharArray()) {
+        $c = [string]$ch
+        if ($tr.ContainsKey($c)) { [void]$sb.Append($tr[$c]) } elseif ($c -match '[a-z0-9]') { [void]$sb.Append($c) } else { [void]$sb.Append('-') }
+    }
+    $r = ($sb.ToString() -replace '-+', '-').Trim('-')
+    if ($r.Length -gt 60) { $r = $r.Substring(0, 60).Trim('-') }
+    return $r
+}
+function Esc-Html([string]$s) { return [Net.WebUtility]::HtmlEncode($s) }
+$ru = [Globalization.CultureInfo]'ru-RU'
+function Fmt($n) { return [string]::Format($ru, '{0:N0}', [double]$n) }
+function Img640([string]$u) { return ($u -replace '_w\d+_h\d+_', '_w640_h640_') }
+function Plain([string]$h, [int]$max) {
+    $t = [Net.WebUtility]::HtmlDecode(([regex]::Replace($h, '<[^>]+>', ' ')))
+    $t = ([regex]::Replace($t, '\s+', ' ')).Trim()
+    if ($t.Length -gt $max) { $t = $t.Substring(0, $max).TrimEnd() + '…' }
+    return $t
+}
+$myTel = ($myPhone -replace '\D', '')
+
+function Fix-Text([string]$s) {
+    if (-not $s) { return $s }
+    # Телефоны поставщика -> ваш телефон
+    foreach ($p in @('705\D{0,3}871\D{0,2}13\D{0,2}99', '707\D{0,3}530\D{0,2}35\D{0,2}9[01]')) {
+        $s = [regex]::Replace($s, '(?:\+?7|8)?[\s\-\(\)]*' + $p, $myPhone)
+    }
+    $ep = [regex]::Escape($myPhone)
+    $s = [regex]::Replace($s, "$ep(?:(?:\s|<[^>]*>|&nbsp;|[,;])*$ep)+", $myPhone)   # несколько номеров подряд -> один
+    $s = [regex]::Replace($s, '[\w.\-]*proftorg[\w.\-]*@[\w.\-]+', $myEmail, 'IgnoreCase')
+    $s = [regex]::Replace($s, '(?:https?://)?(?:www\.)?proftorg\.kz', $myName, 'IgnoreCase')
+    $s = [regex]::Replace($s, 'prof\s*torg|профторг', $myName, 'IgnoreCase')
+    $s = [regex]::Replace($s, 'Ангарская,?\s*133/20', ($myAddr -replace '^г\.\s*Алматы,\s*ул\.\s*', ''), 'IgnoreCase')
+    return $s
+}
+
+function Clean-Html([string]$h) {
+    if (-not $h) { return '' }
+    $h = [regex]::Replace($h, '<(script|style|iframe|noscript|form|object|embed|svg)\b[\s\S]*?</\1>', '', 'IgnoreCase')
+    $h = [regex]::Replace($h, '<!--[\s\S]*?-->', '')
+    $h = [regex]::Replace($h, '</?(a|font|span|input|button|link|meta)\b[^>]*>', '', 'IgnoreCase')   # ссылки убираем, текст оставляем
+    # Оставляем только безопасные теги без атрибутов (кроме src у img и colspan/rowspan)
+    $h = [regex]::Replace($h, '<(/?)([a-zA-Z0-9]+)([^>]*)>', {
+        param($m)
+        $tag = $m.Groups[2].Value.ToLower()
+        $ok = 'p','br','strong','b','em','i','u','ul','ol','li','table','thead','tbody','tr','td','th','h2','h3','h4','h5','h6','div','img','sup','sub','hr','blockquote'
+        if ($ok -notcontains $tag) { return '' }
+        if ($m.Groups[1].Value) { return "</$tag>" }
+        if ($tag -eq 'img') {
+            $src = [regex]::Match($m.Groups[3].Value, 'src="(https://[^"]+)"').Groups[1].Value
+            if (-not $src) { return '' }
+            return "<img src=`"$src`" loading=`"lazy`" alt=`"`">"
+        }
+        $span = [regex]::Match($m.Groups[3].Value, '(colspan|rowspan)="\d+"').Value
+        return "<$tag$(if ($span) { ' ' + $span })>"
+    })
+    $h = [regex]::Replace($h, '(<div>\s*</div>|<p>\s*(&nbsp;|\s)*</p>)', '')
+    $h = [regex]::Replace($h, '\s{2,}', ' ')
+    return (Fix-Text $h).Trim()
+}
+
+$cat = $ser.DeserializeObject([IO.File]::ReadAllText((Join-Path $dataDir 'catalog.json'), [Text.Encoding]::UTF8))
+$k = 1 + $Markup / 100
+
+$groups = [ordered]@{}
+foreach ($g in $cat['groups']) {
+    $groups[$g['slug']] = [ordered]@{ n = (Fix-Text $g['name']); img = $g['img']; cnt = $g['count']; parent = $g['parent']; ch = @($g['children']) }
+}
+# Метка версии, чтобы браузеры покупателей сразу брали новые цены, а не старые из кэша
+$ver = Get-Date -Format 'yyyyMMddHHmm'
+$idx = Join-Path $site 'index.html'
+$html = [IO.File]::ReadAllText($idx, [Text.Encoding]::UTF8)
+$html = [regex]::Replace($html, '(src|href)="(data\.js|app\.js|config\.js|style\.css)(\?v=\d+)?"', "`$1=`"`$2?v=$ver`"")
+[IO.File]::WriteAllText($idx, $html, $utf8)
+
+# Шаблон отдельной страницы: та же шапка и подвал, но свой заголовок, описание и готовый текст для поисковиков
+$tpl = $html.Replace('<meta charset="utf-8">', "<meta charset=`"utf-8`">`n<base href=`"../`">")
+$tpl = [regex]::Replace($tpl, '<title>[\s\S]*?</title>', '<title>{{TITLE}}</title>')
+$tpl = [regex]::Replace($tpl, '<meta name="description" content="[^"]*">', '<meta name="description" content="{{DESC}}">')
+$tpl = $tpl.Replace('</head>', "{{HEAD}}`n</head>").Replace('<main id="app" class="wrap"></main>', '<main id="app" class="wrap">{{MAIN}}</main>')
+$tpl = [regex]::Replace($tpl, '<script src="config\.js', '<script>window.ROUTE = "{{ROUTE}}";</script>' + "`n" + '<script src="config.js')
+function Write-Page($file, $title, $desc, $head, $main, $route) {
+    $t = $tpl.Replace('{{TITLE}}', (Esc-Html $title)).Replace('{{DESC}}', (Esc-Html $desc)).Replace('{{ROUTE}}', $route).Replace('{{HEAD}}', $head).Replace('{{MAIN}}', $main)
+    [IO.File]::WriteAllText($file, $t, $utf8)
+}
+function Get-Crumbs($slug) {
+    $chain = @(); $x = $slug
+    while ($x -and $groups.Contains($x)) { $chain = @($x) + $chain; $x = $groups[$x].parent }
+    $h = '<div class="crumbs"><a href="./">Главная</a>'
+    foreach ($c in $chain) { $h += "<span>›</span><a href=`"kategoriya/$c.html`">$(Esc-Html $groups[$c].n)</a>" }
+    return $h
+}
+$tovarDir = Join-Path $site 'tovar'; $katDir = Join-Path $site 'kategoriya'
+New-Item -ItemType Directory -Force $tovarDir, $katDir | Out-Null
+$pages = @{}; $direct = @{}
+$today = Get-Date -Format 'yyyy-MM-dd'
+
+$products = New-Object Collections.ArrayList; $ids = @{}
+foreach ($p in $cat['products']) {
+    $price = 0
+    if ($p['price'] -gt 0) { $price = [math]::Ceiling([double]$p['price'] * $k / $RoundTo) * $RoundTo }
+    $inStock = [bool]$p['inStock']; $status = [string]$p['status']
+    if ($AllInStock -and -not $inStock) { $inStock = $true; $status = 'В наличии' }
+    $rec = [ordered]@{ id = $p['id']; n = (Fix-Text $p['name']); sku = $p['sku']; p = $price; s = $inStock; st = $status; img = $p['image']; c = @($p['cats']) }
+    if ($price -eq 0 -and $p['priceText']) { $rec.pt = [string]$p['priceText'] }   # например «Цену уточняйте»
+    $rec.u = "$($p['id'])-$(Get-Slug $rec.n)"
+    [void]$products.Add($rec)
+    $ids[$p['id']] = 1
+    foreach ($c in $rec.c) { if (-not $direct[$c]) { $direct[$c] = New-Object Collections.ArrayList }; [void]$direct[$c].Add($rec) }
+
+    $detFile = Join-Path $dataDir "details\$($p['id']).json"
+    $out = [ordered]@{ images = @($p['image']); specs = @(); desc = '' }
+    if (Test-Path $detFile) {
+        $d = $ser.DeserializeObject([IO.File]::ReadAllText($detFile, [Text.Encoding]::UTF8))
+        if ($d['images'] -and $d['images'].Count) { $out.images = @($d['images']) }
+        $out.specs = @($d['specs'] | ForEach-Object { , @($_[0], (Fix-Text $_[1]), (Fix-Text $_[2])) })
+        $out.desc = Clean-Html $d['desc']
+    }
+    [IO.File]::WriteAllText((Join-Path $outDir "$($p['id']).json"), $ser.Serialize($out), $utf8)
+
+    # --- страница товара tovar/<id>-<название>.html ---
+    $url = "$siteUrl/tovar/$($rec.u).html"
+    $priceTxt = if ($price -gt 0) { "$(Fmt $price) ₸" } elseif ($rec.pt) { $rec.pt } else { 'Цену уточняйте' }
+    $img = Img640 $out.images[0]
+    $cs = @($rec.c)[0]
+    $title = "$($rec.n) — купить в $myCity, цена $priceTxt | $myName"
+    $mdesc = "$($rec.n): цена $priceTxt, $($status.ToLower()). Купить в $myCity с доставкой по Казахстану. $myName, тел. $myPhone"
+    $ld = [ordered]@{ '@context' = 'https://schema.org'; '@type' = 'Product'; name = $rec.n; image = @($out.images | Select-Object -First 5 | ForEach-Object { Img640 $_ }); url = $url }
+    if ($rec.sku) { $ld.sku = [string]$rec.sku }
+    $pd = Plain $out.desc 500; if ($pd) { $ld.description = $pd }
+    if ($price -gt 0) { $ld.offers = [ordered]@{ '@type' = 'Offer'; url = $url; priceCurrency = 'KZT'; price = $price; availability = $(if ($inStock) { 'https://schema.org/InStock' } else { 'https://schema.org/PreOrder' }); seller = @{ '@type' = 'Organization'; name = $myName } } }
+    $head = "<link rel=`"canonical`" href=`"$url`">`n<meta property=`"og:type`" content=`"product`"><meta property=`"og:site_name`" content=`"$(Esc-Html $myName)`"><meta property=`"og:title`" content=`"$(Esc-Html "$($rec.n) — $priceTxt")`"><meta property=`"og:description`" content=`"$(Esc-Html $mdesc)`"><meta property=`"og:image`" content=`"$(Esc-Html $img)`"><meta property=`"og:url`" content=`"$url`">`n<script type=`"application/ld+json`">$($ser.Serialize($ld))</script>"
+    $specs = ''
+    if ($out.specs.Count) {
+        $g = $null; $specs = '<h2>Характеристики</h2><table class="specs">'
+        foreach ($r in $out.specs) {
+            if ($r[0] -and $r[0] -ne $g) { $g = $r[0]; $specs += "<tr><th colspan=`"2`">$(Esc-Html $g)</th></tr>" }
+            $specs += "<tr><td>$(Esc-Html $r[1])</td><td>$(Esc-Html $r[2])</td></tr>"
+        }
+        $specs += '</table>'
+    }
+    $skuHtml = if ($rec.sku) { ' <span class="sku">Код: ' + (Esc-Html $rec.sku) + '</span>' } else { '' }
+    $main = $(if ($cs) { Get-Crumbs $cs } else { '<div class="crumbs"><a href="./">Главная</a>' }) + "<span>›</span>$(Esc-Html $rec.n)</div>" +
+        "<div class=`"pd`"><div class=`"gal`"><div class=`"ph`"><img src=`"$(Esc-Html $img)`" alt=`"$(Esc-Html $rec.n)`"></div></div><div><h1>$(Esc-Html $rec.n)</h1>" +
+        "<div class=`"meta`"><span class=`"stock`">● $(Esc-Html $status)</span>$skuHtml</div>" +
+        "<div class=`"price`">$(Esc-Html $priceTxt)</div><div class=`"call`">Заказ и консультация: <a href=`"tel:+$myTel`">$(Esc-Html $myPhone)</a>, $(Esc-Html $myAddr)</div></div></div>" +
+        $(if ($out.desc) { "<h2>Описание</h2><div class=`"desc`">$($out.desc)</div>" }) + $specs
+    Write-Page (Join-Path $tovarDir "$($rec.u).html") $title $mdesc $head $main "/p/$($p['id'])"
+    $pages["$($rec.u).html"] = 1
+}
+# Удаляем карточки товаров, которых больше нет у поставщика
+Get-ChildItem $outDir -Filter *.json | Where-Object { -not $ids.ContainsKey($_.BaseName) } | Remove-Item -Force
+Get-ChildItem $tovarDir -Filter *.html | Where-Object { -not $pages.ContainsKey($_.Name) } | Remove-Item -Force
+
+# --- страницы категорий kategoriya/<slug>.html ---
+$sitemap = New-Object Text.StringBuilder
+[void]$sitemap.Append("<?xml version=`"1.0`" encoding=`"UTF-8`"?>`n<urlset xmlns=`"http://www.sitemaps.org/schemas/sitemap/0.9`">`n<url><loc>$siteUrl/</loc><lastmod>$today</lastmod><priority>1.0</priority></url>`n")
+foreach ($slug in $groups.Keys) {
+    $gr = $groups[$slug]
+    $list = if ($direct[$slug]) { @($direct[$slug]) } else { @() }
+    $priced = @($list | Where-Object { $_.p -gt 0 } | ForEach-Object { $_.p })
+    $from = if ($priced.Count) { " Цены от $(Fmt (($priced | Measure-Object -Minimum).Minimum)) ₸." } else { '' }
+    $url = "$siteUrl/kategoriya/$slug.html"
+    $title = "$($gr.n) — купить в $myCity, цены | $myName"
+    $mdesc = "$($gr.n) в ${myCity}: $($gr.cnt) товаров в каталоге $myName.$from Доставка по Казахстану, тел. $myPhone"
+    $head = "<link rel=`"canonical`" href=`"$url`">`n<meta property=`"og:type`" content=`"website`"><meta property=`"og:site_name`" content=`"$(Esc-Html $myName)`"><meta property=`"og:title`" content=`"$(Esc-Html $gr.n)`"><meta property=`"og:description`" content=`"$(Esc-Html $mdesc)`"><meta property=`"og:url`" content=`"$url`">" + $(if ($gr.img) { "<meta property=`"og:image`" content=`"$(Esc-Html $gr.img)`">" })
+    $main = (Get-Crumbs $gr.parent) + "<span>›</span>$(Esc-Html $gr.n)</div><h1>$(Esc-Html $gr.n)</h1>"
+    if ($gr.ch.Count) { $main += '<ul>' + (($gr.ch | Where-Object { $_ -and $groups.Contains($_) } | ForEach-Object { "<li><a href=`"kategoriya/$_.html`">$(Esc-Html $groups[$_].n)</a></li>" }) -join '') + '</ul>' }
+    if ($list.Count) { $main += '<ul>' + (($list | ForEach-Object { "<li><a href=`"tovar/$($_.u).html`">$(Esc-Html $_.n)</a> — $(if ($_.p -gt 0) { "$(Fmt $_.p) ₸" } else { 'цену уточняйте' })</li>" }) -join '') + '</ul>' }
+    Write-Page (Join-Path $katDir "$slug.html") $title $mdesc $head $main "/c/$slug"
+    [void]$sitemap.Append("<url><loc>$url</loc><lastmod>$today</lastmod><priority>0.8</priority></url>`n")
+}
+Get-ChildItem $katDir -Filter *.html | Where-Object { -not $groups.Contains($_.BaseName) } | Remove-Item -Force
+foreach ($r in $products) { [void]$sitemap.Append("<url><loc>$siteUrl/tovar/$($r.u).html</loc><lastmod>$today</lastmod></url>`n") }
+[void]$sitemap.Append('</urlset>')
+[IO.File]::WriteAllText((Join-Path $site 'sitemap.xml'), $sitemap.ToString(), $utf8)
+[IO.File]::WriteAllText((Join-Path $site 'robots.txt'), "User-agent: *`nAllow: /`n`nSitemap: $siteUrl/sitemap.xml`n", $utf8)
+
+$data = [ordered]@{ updated = $cat['scrapedAt']; markup = $Markup; top = @($cat['top']); groups = $groups; products = $products.ToArray() }
+[IO.File]::WriteAllText((Join-Path $site 'data.js'), "window.CATALOG = " + $ser.Serialize($data) + ";", $utf8)
+Write-Host ("Готово: {0} товаров, {1} категорий, наценка {2}%, страниц для поиска: {3}" -f $products.Count, $groups.Count, $Markup, ($products.Count + $groups.Count))
