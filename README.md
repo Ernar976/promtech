@@ -45,7 +45,7 @@ powershell -ExecutionPolicy Bypass -File tools\update.ps1 -Full
 ## Обновление в облаке (компьютер можно выключить)
 Сайт работает по адресу https://promtech.shop и размещён на GitHub Pages (хранилище `Ernar976/promtech`). Домен куплен в ps.kz, DNS-записи направляют его на GitHub.
 
-Раз в 3 часа `.github/workflows/update.yml` запускает `tools\update.ps1` на серверах GitHub, сохраняет новые цены в хранилище и публикует сайт. Запустить обновление вручную можно на github.com/Ernar976/promtech/actions кнопкой «Run workflow».
+Раз в 3 дня (ночью, 02:00 по Алматы) `.github/workflows/update.yml` запускает `tools\update.ps1` на серверах GitHub, сохраняет новые цены в хранилище и публикует сайт. Запустить обновление вручную можно на github.com/Ernar976/promtech/actions кнопкой «Run workflow».
 
 Задача «PromTech - обновление цен» в Планировщике Windows отключена, потому что обновление теперь идёт в облаке. Перед правками на компьютере заберите свежие данные командой `git pull`, после правок отправьте их командой `git push`.
 

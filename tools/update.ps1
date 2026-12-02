@@ -9,7 +9,7 @@ function Log($m) { $line = "{0}  {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), 
 
 try {
     $now = Get-Date
-    $isFull = $Full -or (($now.DayOfWeek -eq 'Sunday') -and ($now.Hour -lt 3))
+    $isFull = $true   # обновление раз в 3 дня — каждый раз заново берём описания, фото и характеристики
     Log ("Старт обновления" + $(if ($isFull) { ' (полное)' } else { '' }))
     $args1 = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'scrape.ps1'))
     if ($isFull) { $args1 += '-Full' }
