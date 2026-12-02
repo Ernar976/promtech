@@ -7,7 +7,7 @@ window.SHOP = {
   phones: ["+7 (747) 497-03-36"],
   whatsapp: "77474970336",                      // номер WhatsApp только цифрами, куда приходят заказы
   email: "",                                    // впишите e-mail, если нужен
-  hours: "Пн–Сб: 09:00–18:00",
+  hours: "Вт–Вс: 09:00–17:00, Пн — выходной",
   instagram: "",                                // например "promtech.kz"
   siteUrl: "https://promtech.shop"              // адрес сайта (домен)
 };
