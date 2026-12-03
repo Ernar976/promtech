@@ -9,5 +9,7 @@ window.SHOP = {
   email: "",                                    // впишите e-mail, если нужен
   hours: "Вт–Вс: 09:00–17:00, Пн — выходной",
   instagram: "",                                // например "promtech.kz"
+  ymId: "114860519",                           // номер счётчика Яндекс Метрики
+  gaId: "GTM-5WWLWQPP",                                   // тег Google Analytics (GTM-…)
   siteUrl: "https://promtech.shop"              // адрес сайта (домен)
 };
