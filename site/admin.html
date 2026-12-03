@@ -25,6 +25,10 @@
   .msg { margin-top: 10px; padding: 10px 12px; border-radius: 8px; display: none; }
   .msg.show { display: block; } .msg.err { background: #fdecea; color: var(--no); } .msg.ok { background: #e7f6ee; color: var(--ok); }
   ol li { margin-bottom: 6px; }
+  .narrow { max-width: 440px; margin: 30px auto; }
+  .lbl { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+  .remember { display: flex; gap: 8px; align-items: center; margin: 14px 0; font-size: 14px; }
+  .wide-btn { width: 100%; padding: 12px; font-size: 16px; margin-top: 6px; }
   .bar { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0; display: grid; grid-template-columns: 2fr 1.5fr 1.2fr auto; gap: 10px; align-items: center; }
   .stat { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 4px 0 12px; flex-wrap: wrap; }
   .item { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 10px; display: grid; grid-template-columns: 72px 1fr; gap: 12px; }
@@ -53,25 +57,49 @@
 <body>
 <header><b>Prom<span>Tech</span> · Админка</b><a href="./" target="_blank" rel="noopener">Открыть сайт ↗</a></header>
 <main>
-  <section id="login" class="box" hidden>
+  <section id="login" class="box narrow" hidden>
     <h1>Вход в админку</h1>
-    <p>Для входа нужен ключ доступа GitHub. Его создают один раз, и он хранится только в этом браузере.</p>
-    <ol>
-      <li>Откройте <a id="token-link" target="_blank" rel="noopener" href="https://github.com/settings/tokens/new?scopes=public_repo&amp;description=PromTech%20admin">страницу создания ключа на GitHub</a> (войдите в аккаунт Ernar976, если попросит).</li>
-      <li>В поле <b>Expiration</b> выберите <b>No expiration</b> (или срок побольше).</li>
-      <li>Галочка <b>public_repo</b> уже стоит — больше ничего не отмечайте. Внизу нажмите зелёную кнопку <b>Generate token</b>.</li>
-      <li>Скопируйте появившийся ключ (начинается с <code>ghp_</code>) и вставьте сюда.</li>
-    </ol>
-    <input type="password" id="token" placeholder="ghp_..." autocomplete="off">
-    <div style="margin-top:10px"><button class="primary" id="btn-login">Войти</button></div>
-    <p class="muted">Никому не пересылайте этот ключ: с ним можно менять ваш сайт. Если ключ попал в чужие руки — удалите его на GitHub (Settings → Developer settings → Personal access tokens) и создайте новый.</p>
+    <form id="login-form" autocomplete="on">
+      <label class="lbl" for="l-user">Логин</label>
+      <input type="text" id="l-user" name="username" autocomplete="username" required>
+      <label class="lbl" for="l-pass">Пароль</label>
+      <input type="password" id="l-pass" name="password" autocomplete="current-password" required>
+      <label class="remember"><input type="checkbox" id="l-remember" checked> Запомнить меня на этом устройстве</label>
+      <button class="primary wide-btn" id="btn-login" type="submit">Войти</button>
+    </form>
     <div class="msg" id="login-msg"></div>
+    <p class="muted" style="margin-top:16px">Ещё не настроили вход или забыли пароль? <a href="#" id="go-setup">Настроить вход</a></p>
+  </section>
+
+  <section id="setup" class="box narrow" hidden>
+    <h1 id="setup-title">Настройка входа</h1>
+    <div id="setup-token">
+      <p>Это делается <b>один раз</b>. Нужен ключ доступа GitHub — дальше вы будете входить только по логину и паролю.</p>
+      <ol>
+        <li>Откройте <a target="_blank" rel="noopener" href="https://github.com/settings/tokens/new?scopes=public_repo&amp;description=PromTech%20admin">страницу создания ключа на GitHub</a> (под аккаунтом Ernar976).</li>
+        <li>В поле <b>Expiration</b> выберите <b>No expiration</b>.</li>
+        <li>Галочка <b>public_repo</b> уже стоит. Внизу нажмите зелёную кнопку <b>Generate token</b>.</li>
+        <li>Скопируйте ключ (начинается с <code>ghp_</code>) и вставьте ниже.</li>
+      </ol>
+      <label class="lbl" for="s-token">Ключ GitHub</label>
+      <input type="password" id="s-token" placeholder="ghp_..." autocomplete="off">
+    </div>
+    <label class="lbl" for="s-user">Придумайте логин</label>
+    <input type="text" id="s-user" autocomplete="username">
+    <label class="lbl" for="s-pass">Придумайте пароль (не короче 8 символов)</label>
+    <input type="password" id="s-pass" autocomplete="new-password">
+    <label class="lbl" for="s-pass2">Повторите пароль</label>
+    <input type="password" id="s-pass2" autocomplete="new-password">
+    <button class="primary wide-btn" id="btn-setup">Сохранить и войти</button>
+    <div class="msg" id="setup-msg"></div>
+    <p class="muted" style="margin-top:16px"><a href="#" id="go-login">← Назад ко входу</a></p>
+    <p class="muted">Пароль никуда не отправляется: им шифруется ключ GitHub, и на сайте хранится только зашифрованный ключ. Придумайте пароль посложнее — с ним можно менять ваш сайт.</p>
   </section>
 
   <section id="panel" hidden>
     <div class="stat">
       <div><h1 style="margin:0">Товары</h1><span class="muted" id="counts"></span></div>
-      <div><button id="btn-logout">Выйти</button></div>
+      <div style="display:flex;gap:8px"><button id="btn-chpass">Сменить логин и пароль</button><button id="btn-logout">Выйти</button></div>
     </div>
     <div class="bar">
       <input type="search" id="q" placeholder="Поиск: название или код товара">

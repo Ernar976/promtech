@@ -9,7 +9,8 @@
 
   var C = window.CATALOG || { products: [], groups: {}, top: [] };
   var P = C.products, G = C.groups;
-  var token = localStorage.getItem("pt_admin_token") || "";
+  var ACCESS = "site/admin-access.json";   // зашифрованный ключ GitHub (расшифровывается логином и паролем)
+  var token = localStorage.getItem("pt_admin_token") || sessionStorage.getItem("pt_admin_token") || "";
   var saved = {}, edits = {}, sha = null, page = 1;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -54,31 +55,121 @@
     return "Не получилось: " + e.message + (e.status ? " (" + e.status + ")" : "") + ". Проверьте интернет и попробуйте ещё раз.";
   }
 
+  // ---------- шифрование ключа логином и паролем (WebCrypto: PBKDF2 + AES-GCM) ----------
+  var te = new TextEncoder(), td = new TextDecoder();
+  function toB64(buf) { var s = "", a = new Uint8Array(buf); for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
+  function fromB64(s) { var b = atob(s), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+  function deriveKey(user, pass, salt, iter) {
+    return crypto.subtle.importKey("raw", te.encode(user.trim().toLowerCase() + "\n" + pass), "PBKDF2", false, ["deriveKey"])
+      .then(function (base) {
+        return crypto.subtle.deriveKey({ name: "PBKDF2", salt: salt, iterations: iter, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+      });
+  }
+  function encryptToken(tok, user, pass) {
+    var salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), iter = 310000;
+    return deriveKey(user, pass, salt, iter)
+      .then(function (k) { return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, k, te.encode(tok)); })
+      .then(function (ct) { return { v: 1, iter: iter, salt: toB64(salt), iv: toB64(iv), data: toB64(ct) }; });
+  }
+  function decryptToken(acc, user, pass) {
+    return deriveKey(user, pass, fromB64(acc.salt), acc.iter)
+      .then(function (k) { return crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(acc.iv) }, k, fromB64(acc.data)); })
+      .then(function (pt) { return td.decode(pt); });
+  }
+  function loadAccess() {   // берём с сайта; если не нашли — из GitHub (сразу после настройки сайт ещё не обновился)
+    return fetch("admin-access.json?t=" + Date.now(), { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; })
+      .then(function (j) {
+        if (j && j.data) return j;
+        return fetch("https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/" + ACCESS + "?t=" + Date.now(), { cache: "no-store" })
+          .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+      });
+  }
+  function saveAccess(acc) {
+    return gh("/contents/" + ACCESS + "?ref=" + BRANCH).then(function (f) { return f.sha; }, function (e) { if (e.status === 404) return null; throw e; })
+      .then(function (s) {
+        return gh("/contents/" + ACCESS, { method: "PUT", body: JSON.stringify({ message: "Админка: настройка входа", content: b64encode(JSON.stringify(acc) + "\n"), sha: s || undefined, branch: BRANCH }) });
+      });
+  }
+
   // ---------- вход ----------
-  function login() {
-    var msg = $("login-msg"); hide(msg);
-    token = $("token").value.trim() || token;
-    if (!token) { show(msg, "Вставьте ключ.", "err"); return; }
-    $("btn-login").disabled = true;
-    gh("").then(function (repo) {
+  function screen(name) {
+    ["login", "setup", "panel"].forEach(function (s) { $(s).hidden = s !== name; });
+    $("btn-save").hidden = name !== "panel";
+  }
+  function remember(tok, keep) {
+    localStorage.removeItem("pt_admin_token"); sessionStorage.removeItem("pt_admin_token");
+    (keep ? localStorage : sessionStorage).setItem("pt_admin_token", tok);
+  }
+  function openPanel(tok) {   // проверяем ключ и загружаем правки
+    token = tok;
+    return gh("").then(function (repo) {
       if (!repo.permissions || !repo.permissions.push) { var e = new Error("no push"); e.status = 403; throw e; }
       return loadOverrides();
     }).then(function (ov) {
-      localStorage.setItem("pt_admin_token", token);
       saved = ov; edits = clone(ov);
-      $("login").hidden = true; $("panel").hidden = false; $("btn-save").hidden = false;
-      fillCats(); draw();
-    }).catch(function (e) {
-      localStorage.removeItem("pt_admin_token");
-      $("login").hidden = false; $("panel").hidden = true; $("btn-save").hidden = true;
-      show(msg, errText(e), "err");
-    }).then(function () { $("btn-login").disabled = false; });
+      screen("panel"); fillCats(); draw();
+    });
   }
-  $("btn-login").onclick = login;
-  $("token").onkeydown = function (e) { if (e.key === "Enter") login(); };
+  function login(e) {
+    if (e) e.preventDefault();
+    var msg = $("login-msg"), btn = $("btn-login"); hide(msg);
+    var user = $("l-user").value, pass = $("l-pass").value;
+    if (!user.trim() || !pass) { show(msg, "Введите логин и пароль.", "err"); return; }
+    btn.disabled = true; btn.textContent = "Вхожу…";
+    loadAccess().then(function (acc) {
+      if (!acc) { var x = new Error("no access"); x.code = "nosetup"; throw x; }
+      return decryptToken(acc, user, pass).catch(function () { var x = new Error("bad"); x.code = "bad"; throw x; });
+    }).then(function (tok) {
+      remember(tok, $("l-remember").checked);
+      return openPanel(tok);
+    }).catch(function (x) {
+      if (x.code === "bad") show(msg, "Неверный логин или пароль.", "err");
+      else if (x.code === "nosetup") show(msg, "Вход ещё не настроен. Нажмите «Настроить вход» ниже.", "err");
+      else show(msg, errText(x), "err");
+    }).then(function () { btn.disabled = false; btn.textContent = "Войти"; });
+  }
+  $("login-form").onsubmit = login;
+
+  var changing = false;   // true — меняем логин/пароль уже вошедшего пользователя (ключ не нужен)
+  function openSetup(change) {
+    changing = !!change;
+    $("setup-title").textContent = change ? "Смена логина и пароля" : "Настройка входа";
+    $("setup-token").hidden = changing;
+    hide($("setup-msg"));
+    screen("setup");
+  }
+  $("go-setup").onclick = function (e) { e.preventDefault(); openSetup(false); };
+  $("go-login").onclick = function (e) { e.preventDefault(); if (changing) screen("panel"); else screen("login"); };
+  $("btn-chpass").onclick = function () { openSetup(true); };
+  $("btn-setup").onclick = function () {
+    var msg = $("setup-msg"), btn = $("btn-setup"); hide(msg);
+    var tok = changing ? token : $("s-token").value.trim();
+    var user = $("s-user").value.trim(), p1 = $("s-pass").value, p2 = $("s-pass2").value;
+    if (!tok) { show(msg, "Вставьте ключ GitHub.", "err"); return; }
+    if (user.length < 3) { show(msg, "Логин — не короче 3 символов.", "err"); return; }
+    if (p1.length < 8) { show(msg, "Пароль — не короче 8 символов.", "err"); return; }
+    if (p1 !== p2) { show(msg, "Пароли не совпадают.", "err"); return; }
+    btn.disabled = true; btn.textContent = "Сохраняю…";
+    token = tok;
+    gh("").then(function (repo) {
+      if (!repo.permissions || !repo.permissions.push) { var e = new Error("no push"); e.status = 403; throw e; }
+      return encryptToken(tok, user, p1);
+    }).then(saveAccess).then(function () {
+      remember(tok, true);
+      $("s-token").value = ""; $("s-pass").value = ""; $("s-pass2").value = "";
+      return openPanel(tok);
+    }).then(function () {
+      show($("msg"), "Готово! Теперь входите по логину «" + user + "» и вашему паролю — с любого телефона или компьютера (на других устройствах заработает через 1–3 минуты).", "ok");
+    }).catch(function (e) {
+      show(msg, errText(e), "err");
+    }).then(function () { btn.disabled = false; btn.textContent = "Сохранить и войти"; });
+  };
+
   $("btn-logout").onclick = function () {
     if (dirtyCount() && !confirm("Есть несохранённые изменения. Всё равно выйти?")) return;
-    localStorage.removeItem("pt_admin_token"); token = ""; location.reload();
+    localStorage.removeItem("pt_admin_token"); sessionStorage.removeItem("pt_admin_token"); token = ""; location.reload();
   };
 
   // ---------- список ----------
@@ -209,5 +300,13 @@
   window.addEventListener("beforeunload", function (e) { if (dirtyCount()) { e.preventDefault(); e.returnValue = ""; } });
 
   // ---------- старт ----------
-  if (token) { $("token").value = ""; login(); } else { $("login").hidden = false; }
+  if (token) {
+    openPanel(token).catch(function (e) {
+      localStorage.removeItem("pt_admin_token"); sessionStorage.removeItem("pt_admin_token"); token = "";
+      screen("login"); show($("login-msg"), errText(e), "err");
+    });
+  } else {
+    screen("login");
+    loadAccess().then(function (acc) { if (!acc) openSetup(false); });   // вход ещё не настроен — сразу показываем настройку
+  }
 })();
