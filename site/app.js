@@ -1,4 +1,20 @@
-(function () {
+// Правки из админки (site/overrides.json): снять с продажи, наличие, своя цена, своё название.
+// Применяются поверх данных поставщика, поэтому не пропадают при автообновлении.
+function promtechApplyOverrides(ov) {
+  var D = window.CATALOG || { products: [] }, list = (ov && ov.products) || {};
+  D.all = D.all || D.products;
+  D.all.forEach(function (p) {
+    var o = list[p.id];
+    if (!o) return;
+    if (o.hidden) p.h = 1;
+    if (o.n) p.n = o.n;
+    if (o.p > 0) { p.p = +o.p; delete p.pt; }
+    if (o.st) { p.st = o.st; p.s = !/^(Нет в наличии|Под заказ)/.test(o.st); }
+  });
+  D.products = D.all.filter(function (p) { return !p.h; });
+}
+
+function promtechBoot() {
   "use strict";
   var S = window.SHOP, D = window.CATALOG || { top: [], groups: {}, products: [] };
   var app = document.getElementById("app");
@@ -7,8 +23,8 @@
 
   // ---------- данные ----------
   var byId = {}, direct = {};
+  (D.all || D.products).forEach(function (p) { byId[p.id] = p; });
   D.products.forEach(function (p) {
-    byId[p.id] = p;
     (p.c || []).forEach(function (c) { (direct[c] = direct[c] || []).push(p); });
   });
   var memo = {};
@@ -21,7 +37,7 @@
     })(slug);
     return (memo[slug] = out);
   }
-  function countOf(slug) { return G[slug].cnt || productsOf(slug).length; }
+  function countOf(slug) { return productsOf(slug).length; }
   function path(slug) { var a = []; while (slug && G[slug]) { a.unshift(slug); slug = G[slug].parent; } return a; }
   function groupImg(slug) {
     var g = G[slug]; if (g.img) return g.img;
@@ -52,7 +68,7 @@
   var cart = {};
   try { cart = JSON.parse(localStorage.getItem("pt_cart") || "{}"); } catch (e) { cart = {}; }
   function saveCart() {
-    Object.keys(cart).forEach(function (id) { if (!byId[id] || cart[id] < 1) delete cart[id]; });
+    Object.keys(cart).forEach(function (id) { if (!byId[id] || byId[id].h || cart[id] < 1) delete cart[id]; });
     localStorage.setItem("pt_cart", JSON.stringify(cart));
     document.getElementById("cart-count").textContent = Object.keys(cart).reduce(function (s, id) { return s + cart[id]; }, 0);
   }
@@ -180,6 +196,7 @@
   function product(id) {
     var p = byId[id];
     if (!p) { app.innerHTML = '<div class="empty" style="margin-top:30px">Товар не найден. <a href="#/catalog">В каталог</a></div>'; return; }
+    if (p.h) { app.innerHTML = '<div class="empty" style="margin-top:30px">Товар «' + esc(p.n) + '» снят с продажи. <a href="#/catalog" style="color:var(--accent-d)">Посмотреть другие товары</a> или <a href="' + wa("Здравствуйте! Интересует: " + p.n) + '" style="color:var(--accent-d)">спросите нас в WhatsApp</a> — подберём замену.</div>'; return; }
     var cslug = (p.c || [])[0];
     var same = cslug ? productsOf(cslug).filter(function (x) { return x.id !== p.id; }).slice(0, 8) : [];
     app.innerHTML = (cslug ? catCrumbs(cslug, p.n) : crumbs([[p.n]])) +
@@ -325,4 +342,21 @@
   window.addEventListener("hashchange", render);
   saveCart();
   render();
+}
+
+// Сначала забираем свежие правки из админки, потом показываем каталог.
+(function () {
+  var started = false;
+  function go(ov) {
+    if (started) return;
+    started = true;
+    try { promtechApplyOverrides(ov); } catch (e) { }
+    promtechBoot();
+  }
+  setTimeout(function () { go(null); }, 4000);   // если файл правок не загрузился — показываем как есть
+  try {
+    fetch("overrides.json?t=" + Date.now(), { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(go, function () { go(null); });
+  } catch (e) { go(null); }
 })();

@@ -102,7 +102,7 @@ foreach ($g in $cat['groups']) {
 $ver = Get-Date -Format 'yyyyMMddHHmm'
 $idx = Join-Path $site 'index.html'
 $html = [IO.File]::ReadAllText($idx, [Text.Encoding]::UTF8)
-$html = [regex]::Replace($html, '(src|href)="(data\.js|app\.js|config\.js|style\.css)(\?v=\d+)?"', "`$1=`"`$2?v=$ver`"")
+$html = [regex]::Replace($html, '(src|href)="(data\.js|app\.js|config\.js|analytics\.js|style\.css)(\?v=\d+)?"', "`$1=`"`$2?v=$ver`"")
 [IO.File]::WriteAllText($idx, $html, $utf8)
 
 # Шаблон отдельной страницы: та же шапка и подвал, но свой заголовок, описание и готовый текст для поисковиков
@@ -127,6 +127,15 @@ New-Item -ItemType Directory -Force $tovarDir, $katDir | Out-Null
 $pages = @{}; $direct = @{}
 $today = Get-Date -Format 'yyyy-MM-dd'
 
+# Правки из админки (site/overrides.json): снять с продажи, наличие, своя цена, своё название.
+# В data.js товары идут как у поставщика (правки накладывает сам сайт), а страницы для поисковиков — уже с правками.
+$ovp = @{}
+$ovFile = Join-Path $site 'overrides.json'
+if (Test-Path $ovFile) {
+    try { $ovj = $ser.DeserializeObject([IO.File]::ReadAllText($ovFile, [Text.Encoding]::UTF8)); if ($ovj -and $ovj['products']) { $ovp = $ovj['products'] } }
+    catch { Write-Host "Не удалось прочитать overrides.json: $($_.Exception.Message)" }
+}
+
 $products = New-Object Collections.ArrayList; $ids = @{}
 foreach ($p in $cat['products']) {
     $price = 0
@@ -136,9 +145,18 @@ foreach ($p in $cat['products']) {
     $rec = [ordered]@{ id = $p['id']; n = (Fix-Text $p['name']); sku = $p['sku']; p = $price; s = $inStock; st = $status; img = $p['image']; c = @($p['cats']) }
     if ($price -eq 0 -and $p['priceText']) { $rec.pt = [string]$p['priceText'] }   # например «Цену уточняйте»
     $rec.u = "$($p['id'])-$(Get-Slug $rec.n)"
-    [void]$products.Add($rec)
+    $raw = [ordered]@{}; foreach ($kk in $rec.Keys) { $raw[$kk] = $rec[$kk] }
+    [void]$products.Add($raw)
     $ids[$p['id']] = 1
-    foreach ($c in $rec.c) { if (-not $direct[$c]) { $direct[$c] = New-Object Collections.ArrayList }; [void]$direct[$c].Add($rec) }
+    $isHidden = $false; $prodId = [string]$p['id']
+    if ($ovp.ContainsKey($prodId)) {
+        $o = $ovp[$prodId]
+        if ($o['hidden']) { $isHidden = $true }
+        if ($o['n']) { $rec.n = [string]$o['n'] }
+        if ($o['p'] -and [double]$o['p'] -gt 0) { $price = [double]$o['p']; $rec.p = $price; $rec.Remove('pt') }
+        if ($o['st']) { $status = [string]$o['st']; $inStock = -not ($status -match '^(Нет в наличии|Под заказ)'); $rec.st = $status; $rec.s = $inStock }
+    }
+    if (-not $isHidden) { foreach ($c in $rec.c) { if (-not $direct[$c]) { $direct[$c] = New-Object Collections.ArrayList }; [void]$direct[$c].Add($rec) } }
 
     $detFile = Join-Path $dataDir "details\$($p['id']).json"
     $out = [ordered]@{ images = @($p['image']); specs = @(); desc = '' }
@@ -149,6 +167,7 @@ foreach ($p in $cat['products']) {
         $out.desc = Clean-Html $d['desc']
     }
     [IO.File]::WriteAllText((Join-Path $outDir "$($p['id']).json"), $ser.Serialize($out), $utf8)
+    if ($isHidden) { continue }   # снят с продажи: отдельной страницы и строки в карте сайта нет
 
     # --- страница товара tovar/<id>-<название>.html ---
     $url = "$siteUrl/tovar/$($rec.u).html"
@@ -203,10 +222,10 @@ foreach ($slug in $groups.Keys) {
     [void]$sitemap.Append("<url><loc>$url</loc><lastmod>$today</lastmod><priority>0.8</priority></url>`n")
 }
 Get-ChildItem $katDir -Filter *.html | Where-Object { -not $groups.Contains($_.BaseName) } | Remove-Item -Force
-foreach ($r in $products) { [void]$sitemap.Append("<url><loc>$siteUrl/tovar/$($r.u).html</loc><lastmod>$today</lastmod></url>`n") }
+foreach ($pf in ($pages.Keys | Sort-Object)) { [void]$sitemap.Append("<url><loc>$siteUrl/tovar/$pf</loc><lastmod>$today</lastmod></url>`n") }
 [void]$sitemap.Append('</urlset>')
 [IO.File]::WriteAllText((Join-Path $site 'sitemap.xml'), $sitemap.ToString(), $utf8)
-[IO.File]::WriteAllText((Join-Path $site 'robots.txt'), "User-agent: *`nAllow: /`n`nSitemap: $siteUrl/sitemap.xml`n", $utf8)
+[IO.File]::WriteAllText((Join-Path $site 'robots.txt'), "User-agent: *`nAllow: /`nDisallow: /admin.html`n`nSitemap: $siteUrl/sitemap.xml`n", $utf8)
 
 $data = [ordered]@{ updated = $cat['scrapedAt']; markup = $Markup; top = @($cat['top']); groups = $groups; products = $products.ToArray() }
 [IO.File]::WriteAllText((Join-Path $site 'data.js'), "window.CATALOG = " + $ser.Serialize($data) + ";", $utf8)

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Админка — PromTech</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f26b1d'/%3E%3Cpath d='M9 24V8h8a5 5 0 0 1 0 10h-4v6z' fill='white'/%3E%3C/svg%3E">
+<style>
+  :root { --navy: #14213d; --accent: #f26b1d; --accent-d: #d4570f; --bg: #f3f5f9; --line: #dfe4ec; --muted: #6b7486; --ok: #1e8e4e; --no: #c0392b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #1c2333; background: var(--bg); }
+  header { background: var(--navy); color: #fff; padding: 12px 18px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  header b { font-size: 18px; } header b span { color: var(--accent); }
+  header a { color: #c9d3e6; margin-left: auto; text-decoration: none; }
+  main { max-width: 1100px; margin: 0 auto; padding: 18px; }
+  .box { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  h1 { font-size: 22px; margin: 0 0 10px; }
+  input, select, button { font: inherit; }
+  input[type=text], input[type=password], input[type=number], input[type=search], select { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; width: 100%; }
+  button { border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer; background: #e9edf4; color: #1c2333; }
+  button.primary { background: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:disabled { background: #f3b58f; cursor: default; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .msg { margin-top: 10px; padding: 10px 12px; border-radius: 8px; display: none; }
+  .msg.show { display: block; } .msg.err { background: #fdecea; color: var(--no); } .msg.ok { background: #e7f6ee; color: var(--ok); }
+  ol li { margin-bottom: 6px; }
+  .bar { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0; display: grid; grid-template-columns: 2fr 1.5fr 1.2fr auto; gap: 10px; align-items: center; }
+  .stat { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 4px 0 12px; flex-wrap: wrap; }
+  .item { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 10px; display: grid; grid-template-columns: 72px 1fr; gap: 12px; }
+  .item.changed { border-color: var(--accent); box-shadow: 0 0 0 2px #fde3d3; }
+  .item.off { opacity: .65; }
+  .item img { width: 72px; height: 72px; object-fit: contain; background: #fff; border-radius: 8px; border: 1px solid var(--line); }
+  .item .top { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .item .top a { color: #1c2333; font-weight: 600; text-decoration: none; }
+  .item .top a:hover { color: var(--accent-d); }
+  .fields { display: grid; grid-template-columns: 2fr 1fr 1.2fr auto; gap: 8px; margin-top: 8px; align-items: end; }
+  .fields label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 2px; }
+  .chk { display: flex; align-items: center; gap: 6px; white-space: nowrap; padding: 8px 10px; border-radius: 8px; background: #fdecea; color: var(--no); cursor: pointer; }
+  .chk input { width: 18px; height: 18px; }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 20px; background: #eef1f6; color: var(--muted); }
+  .tag.no { background: #fdecea; color: var(--no); } .tag.ok { background: #e7f6ee; color: var(--ok); } .tag.edit { background: #fde3d3; color: var(--accent-d); }
+  .pager { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; margin: 14px 0; }
+  .pager button.on { background: var(--navy); color: #fff; }
+  .save { position: fixed; right: 18px; bottom: 18px; z-index: 10; box-shadow: 0 6px 20px rgba(0,0,0,.18); padding: 14px 22px; font-size: 16px; }
+  @media (max-width: 760px) {
+    .bar { grid-template-columns: 1fr 1fr; } .bar input[type=search] { grid-column: 1 / -1; }
+    .fields { grid-template-columns: 1fr 1fr; } .fields .wide { grid-column: 1 / -1; }
+    .item { grid-template-columns: 56px 1fr; } .item img { width: 56px; height: 56px; }
+  }
+</style>
+</head>
+<body>
+<header><b>Prom<span>Tech</span> · Админка</b><a href="./" target="_blank" rel="noopener">Открыть сайт ↗</a></header>
+<main>
+  <section id="login" class="box" hidden>
+    <h1>Вход в админку</h1>
+    <p>Для входа нужен ключ доступа GitHub. Его создают один раз, и он хранится только в этом браузере.</p>
+    <ol>
+      <li>Откройте <a id="token-link" target="_blank" rel="noopener" href="https://github.com/settings/tokens/new?scopes=public_repo&amp;description=PromTech%20admin">страницу создания ключа на GitHub</a> (войдите в аккаунт Ernar976, если попросит).</li>
+      <li>В поле <b>Expiration</b> выберите <b>No expiration</b> (или срок побольше).</li>
+      <li>Галочка <b>public_repo</b> уже стоит — больше ничего не отмечайте. Внизу нажмите зелёную кнопку <b>Generate token</b>.</li>
+      <li>Скопируйте появившийся ключ (начинается с <code>ghp_</code>) и вставьте сюда.</li>
+    </ol>
+    <input type="password" id="token" placeholder="ghp_..." autocomplete="off">
+    <div style="margin-top:10px"><button class="primary" id="btn-login">Войти</button></div>
+    <p class="muted">Никому не пересылайте этот ключ: с ним можно менять ваш сайт. Если ключ попал в чужие руки — удалите его на GitHub (Settings → Developer settings → Personal access tokens) и создайте новый.</p>
+    <div class="msg" id="login-msg"></div>
+  </section>
+
+  <section id="panel" hidden>
+    <div class="stat">
+      <div><h1 style="margin:0">Товары</h1><span class="muted" id="counts"></span></div>
+      <div><button id="btn-logout">Выйти</button></div>
+    </div>
+    <div class="bar">
+      <input type="search" id="q" placeholder="Поиск: название или код товара">
+      <select id="cat"></select>
+      <select id="mode">
+        <option value="all">Все товары</option>
+        <option value="changed">Только изменённые</option>
+        <option value="hidden">Снятые с продажи</option>
+        <option value="nostock">Нет в наличии / под заказ</option>
+      </select>
+      <span class="muted" id="found"></span>
+    </div>
+    <div class="msg" id="msg"></div>
+    <div id="list"></div>
+    <div class="pager" id="pager"></div>
+    <p class="muted">Пустое поле «Цена» или «Название» — берётся у поставщика (цена с наценкой, обновляется сама). Своя цена фиксируется и больше не меняется вслед за поставщиком, пока вы её не сотрёте.</p>
+  </section>
+  <button class="primary save" id="btn-save" hidden disabled>Сохранить</button>
+</main>
+<script src="config.js"></script>
+<script>document.write('<script src="data.js?t=' + Date.now() + '"><\/script>');</script>
+<script src="admin.js"></script>
+</body>
+</html>
