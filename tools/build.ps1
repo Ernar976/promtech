@@ -137,6 +137,9 @@ if (Test-Path $ovFile) {
 }
 
 $products = New-Object Collections.ArrayList; $ids = @{}
+# Фид товаров для Google Merchant Center (товары в Google Покупках и торговая реклама)
+$feed = New-Object Text.StringBuilder; $feedCount = 0
+[void]$feed.Append("<?xml version=`"1.0`" encoding=`"UTF-8`"?>`n<rss version=`"2.0`" xmlns:g=`"http://base.google.com/ns/1.0`">`n<channel>`n<title>$(Esc-Html $myName)</title>`n<link>$siteUrl/</link>`n<description>Каталог $(Esc-Html $myName)</description>`n")
 foreach ($p in $cat['products']) {
     $price = 0
     if ($p['price'] -gt 0) { $price = [math]::Ceiling([double]$p['price'] * $k / $RoundTo) * $RoundTo }
@@ -198,7 +201,31 @@ foreach ($p in $cat['products']) {
         $(if ($out.desc) { "<h2>Описание</h2><div class=`"desc`">$($out.desc)</div>" }) + $specs
     Write-Page (Join-Path $tovarDir "$($rec.u).html") $title $mdesc $head $main "/p/$($p['id'])"
     $pages["$($rec.u).html"] = 1
+
+    # --- строка для Google Merchant Center (только товары с ценой) ---
+    if ($price -gt 0) {
+        $ptype = ''; $x = $cs; $chain = @()
+        while ($x -and $groups.Contains($x)) { $chain = @($groups[$x].n) + $chain; $x = $groups[$x].parent }
+        $ptype = $chain -join ' > '
+        $fdesc = Plain $out.desc 4900
+        if ($fdesc.Length -lt 30) { $fdesc = "$($rec.n). $ptype. Профессиональное оборудование для кафе, ресторанов и пищевых производств. Купить в $myCity с доставкой по Казахстану." }
+        $fi = New-Object Text.StringBuilder
+        [void]$fi.Append("<item>`n<g:id>$($p['id'])</g:id>`n<g:title>$(Esc-Html ($(if ($rec.n.Length -gt 150) { $rec.n.Substring(0, 150) } else { $rec.n })))</g:title>`n")
+        [void]$fi.Append("<g:description>$(Esc-Html $fdesc)</g:description>`n<g:link>$url</g:link>`n<g:image_link>$(Esc-Html $img)</g:image_link>`n")
+        foreach ($ai in @($out.images | Select-Object -Skip 1 -First 10)) { [void]$fi.Append("<g:additional_image_link>$(Esc-Html (Img640 $ai))</g:additional_image_link>`n") }
+        [void]$fi.Append("<g:availability>$(if ($inStock) { 'in_stock' } else { 'preorder' })</g:availability>`n")
+        if (-not $inStock) { [void]$fi.Append("<g:availability_date>$((Get-Date).AddDays(14).ToString('yyyy-MM-dd'))T00:00+05:00</g:availability_date>`n") }
+        [void]$fi.Append("<g:price>$price KZT</g:price>`n<g:condition>new</g:condition>`n<g:identifier_exists>no</g:identifier_exists>`n")
+        if ($rec.sku) { [void]$fi.Append("<g:mpn>$(Esc-Html ([string]$rec.sku))</g:mpn>`n") }
+        if ($ptype) { [void]$fi.Append("<g:product_type>$(Esc-Html $ptype)</g:product_type>`n<g:custom_label_0>$(Esc-Html $chain[0])</g:custom_label_0>`n") }
+        [void]$fi.Append("</item>`n")
+        [void]$feed.Append($fi.ToString())
+        $feedCount++
+    }
 }
+[void]$feed.Append("</channel>`n</rss>`n")
+[IO.File]::WriteAllText((Join-Path $site 'google-feed.xml'), ([regex]::Replace($feed.ToString(), '[\x00-\x08\x0B\x0C\x0E-\x1F]', '')), $utf8)
+Write-Host "Фид для Google Merchant: $feedCount товаров (site/google-feed.xml)"
 # Удаляем карточки товаров, которых больше нет у поставщика
 Get-ChildItem $outDir -Filter *.json | Where-Object { -not $ids.ContainsKey($_.BaseName) } | Remove-Item -Force
 Get-ChildItem $tovarDir -Filter *.html | Where-Object { -not $pages.ContainsKey($_.Name) } | Remove-Item -Force
