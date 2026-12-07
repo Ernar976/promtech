@@ -169,9 +169,19 @@ function promtechBoot() {
         return '<option value="' + x[0] + '"' + (state.sort === x[0] ? " selected" : "") + ">" + x[1] + "</option>";
       }).join("") + "</select></label></div></div>" +
       (slice.length ? '<div class="grid">' + slice.map(card).join("") + "</div>" : '<div class="empty">Ничего не найдено. <a href="' + wa("Здравствуйте! Ищу: " + o.title) + '" style="color:var(--accent-d)">Напишите нам в WhatsApp</a> — подберём.</div>') +
-      pager + "</section></div>";
+      pager + '<div id="seo-box"></div></section></div>';
+    if (o.active) seoText(function (j) { return j.c && j.c[o.active]; });
     document.getElementById("f-sort").onchange = function () { state.sort = this.value; render(true); };
     document.getElementById("f-stock").onchange = function () { state.stock = this.checked; render(true); };
+  }
+
+  // Текст для поисковиков (site/seo.json): другие названия товара, города доставки, цены
+  var seoCache = null;
+  function seoText(pick) {
+    var at = route();
+    function put(j) { var box = document.getElementById("seo-box"), h = j && pick(j); if (box && h && route() === at) box.innerHTML = h; }
+    if (seoCache) return put(seoCache);
+    fetch("seo.json?v=" + encodeURIComponent(D.updated || "")).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { seoCache = j; put(j); }).catch(function () { });
   }
 
   // ---------- страницы ----------
@@ -190,7 +200,8 @@ function promtechBoot() {
       '<div class="perk"><i>₸</i><div><b>Любая оплата</b><span>наличные, Kaspi, безнал</span></div></div>' +
       '<div class="perk"><i>☏</i><div><b>Консультация</b><span>поможем с выбором</span></div></div></div>' +
       "<h2>Категории товаров</h2>" + tiles(D.top) +
-      "<h2>Популярные товары</h2><div class=\"grid\">" + hits.map(card).join("") + "</div>";
+      "<h2>Популярные товары</h2><div class=\"grid\">" + hits.map(card).join("") + "</div>" + '<div id="seo-box"></div>';
+    seoText(function (j) { return j.home; });
   }
 
   function product(id) {
@@ -213,7 +224,9 @@ function promtechBoot() {
       "</div></div>" +
       '<div class="tabs" id="tabs"><div class="tab-h"><button class="on" data-tab="desc">Описание</button><button data-tab="specs">Характеристики</button><button data-tab="dlv">Доставка и оплата</button></div>' +
       '<div class="tab-b" id="tab-b"><p class="muted">Загрузка…</p></div></div>' +
-      (same.length ? "<h2>Похожие товары</h2><div class=\"grid\">" + same.map(card).join("") + "</div>" : "");
+      (same.length ? "<h2>Похожие товары</h2><div class=\"grid\">" + same.map(card).join("") + "</div>" : "") +
+      '<p class="seo">' + esc(p.n) + " — купить в " + esc(S.city) + (p.p ? " по цене " + moneyTxt(p.p) : "") + " в магазине " + esc(S.name) + ". Доставка в Астану, Шымкент, Караганду, Актобе, Атырау и другие города Казахстана. Оплата наличными, Kaspi или безнал для ТОО и ИП." +
+      (cslug ? ' Другие товары категории: <a href="' + esc(curl(cslug)) + '">' + esc(G[cslug].n) + "</a>." : "") + "</p>";
     var q = document.getElementById("q");
     app.querySelectorAll("[data-q]").forEach(function (b) { b.onclick = function () { q.value = Math.max(1, (parseInt(q.value, 10) || 1) + +b.dataset.q); }; });
     document.getElementById("buy").onclick = function () { addToCart(p.id, Math.max(1, parseInt(q.value, 10) || 1)); };
@@ -315,7 +328,7 @@ function promtechBoot() {
     var r = h[0] || "", a = h[1];
     if (r === "c" && G[a]) {
       var g = G[a];
-      document.title = g.n + " — купить в " + S.city + " | " + S.name;
+      document.title = g.n + " — купить в " + S.city + ", цены | " + S.name;
       listing({ title: g.n, list: productsOf(a), crumbs: catCrumbs(a), active: a, base: "#/c/" + a, page: parseInt(h[2], 10),
         top: g.ch && g.ch.length ? tiles(g.ch) + '<div style="height:20px"></div>' : "" });
     } else if (r === "catalog") {
@@ -327,10 +340,14 @@ function promtechBoot() {
       var res = D.products.filter(function (p) { var t = norm(p.n + " " + p.sku); return words.every(function (w) { return t.indexOf(w) >= 0; }); });
       document.title = "Поиск: " + q + " | " + S.name;
       listing({ title: "Поиск: «" + q + "»", list: res, crumbs: crumbs([["Поиск"]]), active: null, base: "#/search/" + encodeURIComponent(q), page: parseInt(h[2], 10) });
-    } else if (r === "p") { document.title = (byId[a] ? byId[a].n : "Товар") + " | " + S.name; product(a); }
+    } else if (r === "p") {
+      var pp = byId[a];
+      document.title = pp ? pp.n + " — купить в " + S.city + ", цена " + (pp.p ? moneyTxt(pp.p) : "по запросу") + " | " + S.name : "Товар | " + S.name;
+      product(a);
+    }
     else if (r === "cart") { document.title = "Корзина | " + S.name; cartPage(); }
     else if (r === "about" || r === "delivery" || r === "contacts") textPage(r);
-    else { document.title = S.name + " — профессиональное оборудование для общепита"; home(); }
+    else { document.title = "Оборудование для кафе, ресторанов и пекарен в " + S.city + " — " + S.name; home(); }
     toggleMega(false);
     if (keepScroll !== true) window.scrollTo(0, 0);
   }

@@ -230,3 +230,11 @@ h2{font-size:22px;margin:34px 0 16px;letter-spacing:-.01em}
 }
 .subnav{scrollbar-width:none}
 .subnav::-webkit-scrollbar{display:none}
+
+/* текст для поисковиков внизу страниц */
+.seo{margin:34px 0 10px;color:var(--ink-2);font-size:14px;line-height:1.6;max-width:900px}
+.seo h2{font-size:18px;margin:0 0 10px;color:var(--ink)}
+.seo p{margin:0 0 10px}
+.seo .syn{color:var(--muted)}
+.seo a{color:var(--accent-d)}
+p.seo{margin-top:30px}

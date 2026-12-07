@@ -102,6 +102,7 @@ foreach ($g in $cat['groups']) {
 $ver = Get-Date -Format 'yyyyMMddHHmm'
 $idx = Join-Path $site 'index.html'
 $html = [IO.File]::ReadAllText($idx, [Text.Encoding]::UTF8)
+$html = [regex]::Replace($html, '<main id="app" class="wrap">[\s\S]*?</main>', '<main id="app" class="wrap"></main>')   # текст главной вставляется ниже заново
 $html = [regex]::Replace($html, '(src|href)="(data\.js|app\.js|config\.js|analytics\.js|style\.css)(\?v=\d+)?"', "`$1=`"`$2?v=$ver`"")
 [IO.File]::WriteAllText($idx, $html, $utf8)
 
@@ -230,6 +231,51 @@ Write-Host "Фид для Google Merchant: $feedCount товаров (site/googl
 Get-ChildItem $outDir -Filter *.json | Where-Object { -not $ids.ContainsKey($_.BaseName) } | Remove-Item -Force
 Get-ChildItem $tovarDir -Filter *.html | Where-Object { -not $pages.ContainsKey($_.Name) } | Remove-Item -Force
 
+# --- тексты для поиска: как ещё называют товар, города доставки, цены (tools/keywords.json) ---
+$kw = @{}
+$kwFile = Join-Path $PSScriptRoot 'keywords.json'
+if (Test-Path $kwFile) { $kw = $ser.DeserializeObject([IO.File]::ReadAllText($kwFile, [Text.Encoding]::UTF8)) }
+$cities = 'Астану, Шымкент, Караганду, Актобе, Атырау, Актау, Павлодар, Усть-Каменогорск, Семей, Костанай, Кызылорду, Тараз, Уральск, Петропавловск, Талдыкорган, Туркестан, Кокшетау, Экибастуз, Жезказган'
+function Plural([int]$n, $one, $few, $many) { $a = $n % 10; $b = $n % 100; if ($a -eq 1 -and $b -ne 11) { $one } elseif ($a -ge 2 -and $a -le 4 -and ($b -lt 10 -or $b -ge 20)) { $few } else { $many } }
+function Get-AllRecs($slug, $seen) {
+    $r = @(); if (-not $seen) { $seen = @{} }
+    if ($seen[$slug]) { return $r }; $seen[$slug] = 1
+    if ($direct[$slug]) { $r += @($direct[$slug]) }
+    foreach ($c in $groups[$slug].ch) { if ($c -and $groups.Contains($c)) { $r += Get-AllRecs $c $seen } }
+    return $r
+}
+function Get-Syn([string]$name) {
+    $low = $name.ToLower(); $out = New-Object Collections.ArrayList
+    $keys = if ($low -match 'запчаст') { @('запчаст') } else { @($kw.Keys) }
+    foreach ($k in $keys) { if ($k -ne '_как' -and $low.Contains($k)) { foreach ($s in $kw[$k]) { if (-not $out.Contains($s)) { [void]$out.Add($s) } } } }
+    return $out
+}
+$seo = [ordered]@{}
+foreach ($slug in $groups.Keys) {
+    $gr = $groups[$slug]
+    $all = @(Get-AllRecs $slug $null)
+    $n = $all.Count; if (-not $n) { $n = [int]$gr.cnt }
+    $pr = @($all | Where-Object { $_.p -gt 0 } | ForEach-Object { $_.p })
+    $range = ''
+    if ($pr.Count) { $m = $pr | Measure-Object -Minimum -Maximum; $range = if ($m.Minimum -eq $m.Maximum) { ", цена $(Fmt $m.Minimum) ₸" } else { ", цены от $(Fmt $m.Minimum) до $(Fmt $m.Maximum) ₸" } }
+    $nm = Esc-Html $gr.n; $lowN = Esc-Html ($gr.n.Substring(0, 1).ToLower() + $gr.n.Substring(1))
+    $syn = @(Get-Syn $gr.n)
+    $h = "<div class=`"seo`"><h2>$nm — купить в $myCity с доставкой по Казахстану</h2>" +
+        "<p>В каталоге $(Esc-Html $myName) $n $(Plural $n 'товар' 'товара' 'товаров') в категории «$nm»$range. Оборудование для кафе, ресторанов, столовых, пекарен, кондитерских, фастфуда и пищевых производств. Большинство моделей в наличии на складе в $(Esc-Html $myCity) ($(Esc-Html ($myAddr -replace '^г\.\s*[^,]+,\s*', ''))).</p>" +
+        "<p>Доставляем $lowN в $cities и другие города Казахстана. Оплата наличными, через Kaspi (перевод, QR, рассрочка) или безналичным расчётом для ТОО и ИП. Поможем подобрать модель под ваше заведение — напишите в WhatsApp или позвоните $(Esc-Html $myPhone).</p>"
+    if ($syn.Count) { $h += "<p class=`"syn`">Также ищут: " + (($syn | ForEach-Object { Esc-Html $_ }) -join ', ') + ", $(Esc-Html $syn[0]) купить в $(Esc-Html $myCity), $(Esc-Html $syn[0]) цена.</p>" }
+    $seo[$slug] = $h + '</div>'
+}
+$topLinks = ($cat['top'] | Where-Object { $groups.Contains($_) } | ForEach-Object { "<a href=`"kategoriya/$_.html`">$(Esc-Html $groups[$_].n)</a>" }) -join ', '
+$seoHome = "<div class=`"seo`"><h2>Оборудование для общепита в $myCity и по всему Казахстану</h2>" +
+    "<p>$(Esc-Html $myName) — магазин профессионального оборудования для кафе, ресторанов, столовых, пекарен, кондитерских, кофеен, фастфуда, мясных цехов и пищевых производств. В каталоге $($products.Count) товаров с ценами: тепловое, холодильное, механическое, барное, упаковочное и нейтральное оборудование, посуда из нержавейки и запчасти.</p>" +
+    "<p>Купить оборудование для ресторана или открыть кафе под ключ: поможем подобрать пароконвектомат, печь, тестомес, фритюрницу, холодильный стол или шкаф, мясорубку, вакуумный упаковщик и всё для кухни. Склад и самовывоз — $(Esc-Html $myAddr). Доставка в $cities. Оплата наличными, Kaspi, безнал для ТОО и ИП. Қазақстан бойынша жеткізу.</p>" +
+    "<p class=`"syn`">Разделы каталога: $topLinks.</p></div>"
+[IO.File]::WriteAllText((Join-Path $site 'seo.json'), $ser.Serialize([ordered]@{ home = $seoHome; c = $seo }), $utf8)
+# главная страница без скриптов (для поисковиков) — тот же текст
+$html2 = [regex]::Replace($html, '<main id="app" class="wrap">[\s\S]*?</main>', { param($m) "<main id=`"app`" class=`"wrap`">$seoHome</main>" })
+[IO.File]::WriteAllText($idx, $html2, $utf8)
+
 # --- страницы категорий kategoriya/<slug>.html ---
 $sitemap = New-Object Text.StringBuilder
 [void]$sitemap.Append("<?xml version=`"1.0`" encoding=`"UTF-8`"?>`n<urlset xmlns=`"http://www.sitemaps.org/schemas/sitemap/0.9`">`n<url><loc>$siteUrl/</loc><lastmod>$today</lastmod><priority>1.0</priority></url>`n")
@@ -245,6 +291,7 @@ foreach ($slug in $groups.Keys) {
     $main = (Get-Crumbs $gr.parent) + "<span>›</span>$(Esc-Html $gr.n)</div><h1>$(Esc-Html $gr.n)</h1>"
     if ($gr.ch.Count) { $main += '<ul>' + (($gr.ch | Where-Object { $_ -and $groups.Contains($_) } | ForEach-Object { "<li><a href=`"kategoriya/$_.html`">$(Esc-Html $groups[$_].n)</a></li>" }) -join '') + '</ul>' }
     if ($list.Count) { $main += '<ul>' + (($list | ForEach-Object { "<li><a href=`"tovar/$($_.u).html`">$(Esc-Html $_.n)</a> — $(if ($_.p -gt 0) { "$(Fmt $_.p) ₸" } else { 'цену уточняйте' })</li>" }) -join '') + '</ul>' }
+    $main += $seo[$slug]
     Write-Page (Join-Path $katDir "$slug.html") $title $mdesc $head $main "/c/$slug"
     [void]$sitemap.Append("<url><loc>$url</loc><lastmod>$today</lastmod><priority>0.8</priority></url>`n")
 }
