@@ -11,6 +11,9 @@
   var P = C.products, G = C.groups;
   var ACCESS = "site/admin-access.json";   // зашифрованный ключ GitHub (расшифровывается логином и паролем)
   var token = localStorage.getItem("pt_admin_token") || sessionStorage.getItem("pt_admin_token") || "";
+  if (token && !/^[A-Za-z0-9_]+$/.test(token)) {   // испорченный сохранённый ключ — забываем
+    token = ""; localStorage.removeItem("pt_admin_token"); sessionStorage.removeItem("pt_admin_token");
+  }
   var saved = {}, edits = {}, sha = null, page = 1;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -145,9 +148,14 @@
   $("btn-chpass").onclick = function () { openSetup(true); };
   $("btn-setup").onclick = function () {
     var msg = $("setup-msg"), btn = $("btn-setup"); hide(msg);
-    var tok = changing ? token : $("s-token").value.trim();
+    // убираем пробелы, переносы и невидимые символы, которые часто попадают при копировании
+    var tok = changing ? token : $("s-token").value.replace(/[\s\u200B-\u200D\uFEFF\u00A0]+/g, "");
     var user = $("s-user").value.trim(), p1 = $("s-pass").value, p2 = $("s-pass2").value;
     if (!tok) { show(msg, "Вставьте ключ GitHub.", "err"); return; }
+    if (!/^[A-Za-z0-9_]+$/.test(tok)) {
+      show(msg, "Это не похоже на ключ GitHub: в нём есть русские буквы или другие лишние символы. Ключ состоит только из латинских букв и цифр и начинается с ghp_ (например ghp_A1b2C3…). Скопируйте его на странице GitHub заново и вставьте в поле «Ключ GitHub».", "err");
+      return;
+    }
     if (user.length < 3) { show(msg, "Логин — не короче 3 символов.", "err"); return; }
     if (p1.length < 8) { show(msg, "Пароль — не короче 8 символов.", "err"); return; }
     if (p1 !== p2) { show(msg, "Пароли не совпадают.", "err"); return; }
